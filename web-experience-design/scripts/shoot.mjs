@@ -711,7 +711,10 @@ const evaluate = async (expression) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 移动端模拟下内容超宽时浏览器会缩小页面，innerWidth 跟着变大，所以溢出检查要用设定的视口宽。
+let viewportWidth = 0;
 async function setViewport(w, h, scale) {
+  viewportWidth = w;
   await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: scale, mobile: w < 600 });
   await cdp("Emulation.setTouchEmulationEnabled", { enabled: w < 600 });
 }
@@ -747,7 +750,8 @@ async function check() {
   const found = await evaluate(`(() => {
     const out = [];
     const doc = document.documentElement;
-    if (doc.scrollWidth > innerWidth + 1) out.push("横向溢出：页面宽 " + doc.scrollWidth + "px，视口 " + innerWidth + "px");
+    const viewW = ${viewportWidth} || innerWidth;
+    if (doc.scrollWidth > viewW + 1) out.push("横向溢出：页面宽 " + doc.scrollWidth + "px，视口 " + viewW + "px");
     for (const img of document.images) if (img.complete && img.naturalWidth === 0) out.push("图片没加载出来：" + (img.getAttribute("src") || "").slice(0, 120));
     const gl = window.__oilWebgl;
     if (gl) {
@@ -915,13 +919,114 @@ function lintPage() {
   return [...found.values()];
 }
 
+// ---------- 模板味提示：模型最常交出的默认做法 ----------
+// 阈值用 30 个参考站和模型产出校准过，见 references/anti-ai-tells.md；只是提示，命中后对照清单判断是否有产品理由。
+function aiTellsPage() {
+  const found = [];
+  const vis = (e) => {
+    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    if (r.width <= 2 || r.height <= 2 || r.right < 0 || r.left > innerWidth || s.visibility === "hidden" || parseFloat(s.opacity) <= 0.05) return false;
+    // 读屏专用的隐藏文字和 cookie 横幅不算界面文案
+    for (let n = e; n && n !== document.body; n = n.parentElement) {
+      const ns = getComputedStyle(n);
+      if (ns.clip !== "auto" || /inset\(50%\)/.test(ns.clipPath) || /cookie|consent|onetrust|visually-?hidden|sr-only/i.test((n.id || "") + " " + (typeof n.className === "string" ? n.className : ""))) return false;
+    }
+    return true;
+  };
+  const units = (t) => { const cjk = (t.match(/[㐀-鿿豈-﫿]/g) || []).length; const words = (t.replace(/[㐀-鿿豈-﫿]/g, " ").match(/[A-Za-z0-9][A-Za-z0-9'’-]*/g) || []).length; return cjk + words * 2; };
+  const desc = (el) => el.tagName.toLowerCase() + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/)[0] : "") + "「" + (el.innerText || "").trim().replace(/\s+/g, " ").slice(0, 18) + "」";
+  const add = (rule, label, count, examples) => found.push({ rule, label, count, examples: examples.slice(0, 3) });
+  const screens = Math.max(document.documentElement.scrollHeight / innerHeight, 1);
+  const blockish = (c) => /^(block|flex|grid|list-item|table)/.test(getComputedStyle(c).display);
+
+  // 1. 说明句：20–59 字的独立文字块，每屏太多就是“每个东西都配一句解释”
+  const blocks = [];
+  for (const e of document.body.querySelectorAll("p, li, dd, span, div, small")) {
+    if (!vis(e) || e.closest("nav, button, label, select, table, form, [role='dialog'], footer") || [...e.children].some(blockish)) continue;
+    const u = units(e.innerText.replace(/\s+/g, " ").trim());
+    if (u >= 12 && !blocks.some((b) => b.el.contains(e) || e.contains(b.el))) blocks.push({ el: e, u });
+  }
+  const descN = blocks.filter((b) => b.u < 60).length, perScreen = descN / screens;
+  if (perScreen > 3.5) add("descHeavy", `说明句过多：每屏 ${perScreen.toFixed(1)} 句 12–59 字的说明（参考站中位约 2.5）`, descN, blocks.filter((b) => b.u < 60).map((b) => desc(b.el)));
+  const longN = blocks.filter((b) => b.u >= 60);
+  if (longN.length / screens > 1) add("longParagraph", "非阅读型页面出现多段 60 字以上的长段落", longN.length, longN.map((b) => desc(b.el)));
+
+  // 2. 区块标题上方的小标签（eyebrow）
+  const heads = [...document.querySelectorAll("h1, h2, h3")].filter(vis);
+  const eyebrows = heads.map((h) => {
+    let p = h.previousElementSibling;
+    if (!p && h.parentElement) p = h.parentElement.previousElementSibling;
+    if (!p || !vis(p)) return null;
+    const t = p.innerText.trim(), s = getComputedStyle(p);
+    return t && units(t) <= 16 && parseFloat(s.fontSize) <= 14 && parseFloat(s.fontSize) < parseFloat(getComputedStyle(h).fontSize) * 0.6 ? p : null;
+  }).filter(Boolean);
+  if (eyebrows.length >= 3 || (eyebrows.length >= 2 && eyebrows.length >= heads.length * 0.2)) add("eyebrow", "多数区块标题上方都压一行小标签（eyebrow）", eyebrows.length, eyebrows.map(desc));
+
+  // 3. 卡片：有底色/描边/阴影、带标题和说明句的同尺寸兄弟元素，成组重复
+  const isCard = (e) => { const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return r.width > 140 && r.height > 80 && (parseFloat(s.borderTopLeftRadius) >= 8) && (s.boxShadow !== "none" || parseFloat(s.borderTopWidth) > 0 || s.backgroundColor !== getComputedStyle(e.parentElement).backgroundColor); };
+  const grids = [];
+  for (const parent of document.body.querySelectorAll("*")) {
+    const kids = [...parent.children].filter(vis);
+    if (kids.length < 3) continue;
+    const cards = kids.filter(isCard);
+    if (cards.length < 3 || cards.length < kids.length * 0.75) continue;
+    const w = cards.map((c) => Math.round(c.getBoundingClientRect().width));
+    if (Math.max(...w) - Math.min(...w) > 4) continue;
+    const withDesc = cards.filter((c) => blocks.some((b) => c.contains(b.el)));
+    if (withDesc.length >= cards.length * 0.6) grids.push(parent);
+  }
+  if (grids.length >= 2) add("cardGrid", `等宽“标题 + 说明”卡片网格出现 ${grids.length} 组`, grids.length, grids.map(desc));
+
+  // 4. 字体：全页只有系统字体
+  const SYS = /^(system-ui|-apple-system|blinkmacsystemfont|segoe ui|roboto|helvetica( neue)?|arial|pingfang sc|microsoft yahei|微软雅黑|hiragino sans gb|noto sans( sc| cjk sc)?|source han sans( sc)?|sans-serif|ui-sans-serif|inter)$/i;
+  const fams = new Set();
+  for (const e of [...document.body.querySelectorAll("h1, h2, h3, p, a, button, span")].slice(0, 1500)) if (vis(e)) fams.add(getComputedStyle(e).fontFamily.split(",")[0].replace(/["']/g, "").trim());
+  if (fams.size && [...fams].every((f) => SYS.test(f))) add("systemFontOnly", "全页只用系统默认字体或 Inter，没有为方向选字", fams.size, [...fams]);
+
+  // 5. 字符冒充图标
+  const charIcons = [...document.body.querySelectorAll("span, i, div, b")].filter((e) => vis(e) && !e.children.length && /^([■-◿☀-➿⭐⭕+×]|\p{Extended_Pictographic})$/u.test(e.innerText.trim()) && parseFloat(getComputedStyle(e).fontSize) >= 14 && !e.closest("p"));
+  if (charIcons.length >= 3) add("charIcon", "用字符或符号充当图标", charIcons.length, charIcons.map(desc));
+
+  // 7. 画面：前三屏里图片、视频、画布的面积（参考站中位约 54%）
+  const H3 = Math.min(innerHeight * 3, document.documentElement.scrollHeight);
+  let imgArea = 0;
+  for (const e of document.querySelectorAll("img, video, canvas, picture")) {
+    if (!vis(e)) continue;
+    const r = e.getBoundingClientRect(), top = r.top + scrollY; if (top > H3) continue;
+    const w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)), h = Math.max(0, Math.min(r.bottom + scrollY, H3) - Math.max(top, 0));
+    if (w * h > 4000) imgArea += w * h;
+  }
+  for (const e of document.body.querySelectorAll("*")) {
+    if (!getComputedStyle(e).backgroundImage.includes("url(") || !vis(e)) continue;
+    const r = e.getBoundingClientRect(), top = r.top + scrollY;
+    if (top < H3 && r.width * r.height > 20000) imgArea += Math.min(r.width, innerWidth) * Math.max(0, Math.min(r.height, H3 - top));
+  }
+  const share = Math.min(100, Math.round(imgArea / (innerWidth * H3) * 100));
+  if (share < 10) add("noImagery", `前三屏图像只占 ${share}% 面积（参考站中位约 54%），说服型页面至少 30%`, 1, [share + "%"]);
+  // 6. 米白底：页面底色是偏暖的近白
+  const bgOf = (e) => getComputedStyle(e).backgroundColor;
+  const pageBg = [document.body, document.documentElement].map(bgOf).find((c) => c && c !== "rgba(0, 0, 0, 0)") || "";
+  const m = pageBg.match(/\d+/g);
+  if (m && (share < 30 || found.some((f) => f.rule === "systemFontOnly"))) { const [r, g, b] = m.map(Number); if (r >= 238 && r <= 252 && r >= g && g >= b && r - b >= 4 && r - b <= 18) add("creamBg", `页面底色是米白（${pageBg}）——模型最常见的“温暖高级”默认`, 1, [pageBg]); }
+
+
+  return found;
+}
+
 async function lint() {
   try {
-    return await evaluate(`(${lintPage.toString()})()`);
+    const base = await evaluate(`(${lintPage.toString()})()`);
+    const tells = await evaluate(`(${aiTellsPage.toString()})()`).catch((error) => [{ rule: "tellsError", label: "模板味检查没跑完", count: 1, examples: [error.message.slice(0, 160)] }]);
+    return [...base, ...tells];
   } catch (error) {
     return [{ rule: "lintError", label: "可读性检查没跑完", count: 1, examples: [error.message.slice(0, 160)] }];
   }
 }
+const TELL_RULES = new Set(["noImagery", "descHeavy", "longParagraph", "eyebrow", "cardGrid", "systemFontOnly", "charIcon", "creamBg", "tellsError"]);
+const hintText = (hints) => {
+  const read = hints.filter((h) => !TELL_RULES.has(h.rule)), tells = hints.filter((h) => TELL_RULES.has(h.rule));
+  return (read.length ? "  ◇ 可读性提示：" + lintLine(read) : "") + (tells.length ? "  ◆ 模板味提示：" + lintLine(tells) : "");
+};
 const lintLine = (items) => items.map((i) => `${i.label} ${i.count} 处（${i.examples.join("，")}）`).join("；");
 
 async function settleAnimations(limit) {
@@ -1933,7 +2038,7 @@ async function captureBatch(selectedStates, selectedZooms, selectedGroups, useMa
         await screenshot(file, flags.has("full"), selector ? await selectorClip() : thumb ? { x: 0, y: 0, width: w, height: h, scale: 0.5 } : null);
         const issues = await check(), hints = thumb ? [] : await lint();
         entry = { file: basename(file), ...meta, ...(thumb ? { thumb: true } : {}), animationWaitMs, issues, lint: hints };
-        lines.push(`${basename(file)}${issues.length ? "  ⚠ " + issues.join("；") : ""}${hints.length ? "  ◇ 可读性提示：" + lintLine(hints) : ""}`);
+        lines.push(`${basename(file)}${issues.length ? "  ⚠ " + issues.join("；") : ""}${hintText(hints)}`);
         report.push(entry); shots.push({ path: file, label: state || "page" });
         if (batchMode) targetShots.push({ path: file, label: [meta.name, state, suffix].filter(Boolean).join(" · ") });
       });

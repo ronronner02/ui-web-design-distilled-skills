@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0e10">
+<title>App kit</title>
+<link rel="stylesheet" href="css/app.css">
+<!-- 每个页面分组一个样式文件，例如 <link rel="stylesheet" href="css/home.css"> -->
+</head>
+<body>
+<div class="stage">
+  <!-- 演示控制：放在 App 外面，用来模拟硬件、对方或服务器的事件；手机宽度下自动隐藏 -->
+  <aside class="demo" aria-label="Demo controls">
+    <h4>Demo controls</h4>
+    <button type="button" data-demo="event">Simulate an event</button>
+    <p>Buttons here stand in for things the prototype cannot do for real.</p>
+  </aside>
+  <div id="app"></div>
+</div>
+<script src="js/core.js"></script>
+<script src="js/ui.js"></script>
+<!-- 每个页面分组一个脚本，例如 <script src="js/screens/home.js"></script> -->
+<script>
+// ---------- 示例页面：复制套件后删掉这一段，改成自己的 js/screens/*.js ----------
+(() => {
+  const { h, icon } = App;
+
+  App.def("home", {
+    title: "Today",
+    subtitle: "Monday, Nov 30",
+    render(ctx) {
+      const value = UI.odometer("12.40");
+      ctx.right(h("button.nav-btn", { type: "button", "aria-label": "Add", onclick: () => ctx.push("detail", { name: "New item" }) }, icon("plus")));
+      ctx.sub("demo:event", () => { value.set((Math.random() * 99).toFixed(2)); App.toast("Event received", { icon: "info" }); });
+      return h("div",
+        h("div", { style: { padding: "8px 20px 28px" } },
+          h("div", { style: { font: "500 11px var(--mono)", letterSpacing: ".14em", textTransform: "uppercase", color: "var(--ink-3)" } }, "Balance"),
+          h("div", { style: { display: "flex", alignItems: "baseline", gap: "6px", marginTop: "4px" } }, h("span", { style: { fontSize: "64px", fontWeight: 300 } }, value), h("span.num", { style: { color: "var(--ink-3)" } }, "USD"))),
+        UI.section("Recent", UI.group(
+          UI.row({ icon: "calendar", title: "Design review", sub: "Room B · 14:30", value: "45 min", num: true, chevron: true, onClick: () => ctx.push("detail", { name: "Design review" }) }),
+          UI.row({ icon: "bell", title: "Reminders", value: "3", num: true, chevron: true, onClick: () => ctx.push("detail", { name: "Reminders" }) }),
+          UI.row({ icon: "trash", title: "Clear history", destructive: true, onClick: async () => {
+            const i = await App.alert({ title: "Clear history?", message: "This removes 12 items from this phone.", actions: [{ label: "Cancel" }, { label: "Clear", style: "destructive bold" }] });
+            if (i === 1) App.toast("History cleared", { action: { label: "Undo", fn: () => App.toast("Restored") } });
+          } }))),
+        UI.section("Options", UI.group(
+          UI.row({ title: "Notifications", right: UI.toggle(true, () => {}, "Notifications") }),
+          UI.row({ title: "Reduce motion", right: UI.toggle(false, (on) => document.documentElement.classList.toggle("reduce-motion", on), "Reduce motion") }))),
+        h("div", { style: { padding: "0 16px" } }, UI.seg([{ label: "Day", value: "d" }, { label: "Week", value: "w" }, { label: "Month", value: "m" }], "w", () => {})),
+        h("div.btn-stack", { style: { padding: "24px 16px 0" } },
+          UI.btn("Open sheet", { kind: "accent", onClick: () => App.sheet({ title: "Filters", detents: [0.5, 0.92], render: () => UI.group(UI.row({ title: "Only unread", right: UI.toggle(false) }), UI.row({ title: "Sort by date", value: "Newest" })) }) }),
+          UI.btn("Save", { kind: "ghost", onClick: (e) => UI.checkMorph(e.currentTarget, { label: "Saved" }) })));
+    },
+  });
+
+  App.def("detail", {
+    title: (p) => p.name || "Detail",
+    render(ctx) {
+      const f = UI.field({ label: "Name", value: ctx.params.name || "", max: 40 });
+      return h("div",
+        UI.section(null, UI.group(f)),
+        h("div", { style: { padding: "0 16px" } }, UI.btn("Submit", { kind: "accent", onClick: (e) => { if (!f.input.value.trim()) return UI.shake(f); UI.checkMorph(e.currentTarget, { label: "Sent" }); } })));
+    },
+  });
+
+  App.def("empty", { title: "Inbox", render: () => UI.empty({ title: "Nothing here yet", text: "New messages appear here.", action: UI.btn("Refresh", { kind: "ghost", sm: true }) }) });
+  App.def("settings", { title: "Settings", render: (ctx) => UI.section(null, UI.group(UI.row({ icon: "user", title: "Account", chevron: true, onClick: () => ctx.push("detail", { name: "Account" }) }), UI.row({ icon: "info", title: "About", value: "1.0", num: true }))) });
+
+  const q = new URLSearchParams(location.search);
+  App.start({
+    tab: q.get("tab") || undefined,
+    tabs: [
+      { id: "home", label: "Today", icon: "timeline", root: "home" },
+      { id: "inbox", label: "Inbox", icon: "bell", root: "empty" },
+      { id: "settings", label: "Settings", icon: "settings", root: "settings" },
+    ],
+  });
+  // ?go=页面id[,页面id]&p_参数=值：截图时直接推入某个页面
+  if (q.get("go")) q.get("go").split(",").forEach((id, i) => setTimeout(() => App.push(id, Object.fromEntries([...q].filter(([k]) => k.startsWith("p_")).map(([k, v]) => [k.slice(2), v]))), 50 + i * 700));
+  document.querySelector(".demo").addEventListener("click", (e) => { const b = e.target.closest("[data-demo]"); if (b) App.emit("demo:" + b.dataset.demo); });
+})();
+</script>
+</body>
+</html>

@@ -18,6 +18,16 @@
 - 用低成本真实内容试作，逐轮修改并保留回滚点；
 - 在真实视口检查内容、交互、加载和未验证项。
 
+### 2026-11 这一轮新增
+
+目标是让 agent 做出没有“AI 味”、经得起顶级产品对照的界面：
+
+- **六道硬关卡**（`SKILL.md`）：先选审美语法、首屏主角是真实画面、文字按预算写、对照模板味清单、让界面活起来、在真实浏览器里走通。
+- **审美语法**（`references/aesthetic-grammars.md`）：8 套从真实网站实测出来的语法（字体、字号、底色、圆角、图像占比、文字量），以及用户在 30 个网站、30 个 App、46 个动效上的标注结果和已确认的成品方向。
+- **模板味清单与文案克制**（`references/anti-ai-tells.md`、`references/copy.md`）：模型产出与参考站的实测对比，配色、字体、版式、组件、文案、动效、数字细节的反例和改法。
+- **App**（`references/app-patterns.md`、`references/app-prototype.md`、`assets/app-kit/`）：平台语法与用户选定的动效手感；按现有产品重设计 App 的完整流程（功能清单 → 框架和代表页 → 分组并行 → 冒烟验收）；可直接复制的零依赖 App 原型套件。
+- **工具**：`shoot.mjs` 增加模板味自动检查和可读性提示；`subset_font.py` 把中文字体裁成离线子集；`spring-css.mjs` 把弹簧参数换成 CSS `linear()`。
+
 原 Oil UI 的方向探索、风格对比页、真实截图评审、素材整理和滚动叙事资源已内置到 `web-experience-design/references/` 与 `web-experience-design/scripts/`，不再作为单独入口。
 
 ## 如何使用
@@ -49,6 +59,12 @@ web-experience-design/
     task-review.md
     visual-review.md
     ux-review.md
+    aesthetic-grammars.md
+    anti-ai-tells.md
+    copy.md
+    app-patterns.md
+    app-prototype.md
+    states.md
     ...
   scripts/
     build_explorer.py
@@ -57,6 +73,7 @@ web-experience-design/
     prep-image.mjs
     ...
   assets/
+    app-kit/            App 原型套件（页面栈、面板、弹窗、组件、字体）
     style-explorer.html
     ...
 ```

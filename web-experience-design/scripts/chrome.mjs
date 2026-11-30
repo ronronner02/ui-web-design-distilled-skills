@@ -78,8 +78,11 @@ export function createChrome({ timeoutMs = ms => ms, prefix = "oil-browser-", la
   }
   async function launchChrome() {
     profile = mkdtempSync(join(tmpdir(), prefix)); handedOff = false;
+    // 截外网参考站时沿用环境里的代理；本机页面始终直连。
+    const proxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
+    const proxyArgs = proxy ? [`--proxy-server=${proxy}`, "--proxy-bypass-list=<-loopback>;localhost;127.0.0.1"] : [];
     chrome = spawn(chromePath, ["--headless=new", "--enable-unsafe-swiftshader", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
-      "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--hide-scrollbars", "--mute-audio", "--disable-extensions", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+      "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--hide-scrollbars", "--mute-audio", "--disable-extensions", ...proxyArgs, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
     const portFile = join(profile, "DevToolsActivePort");
     const fromPortFile = () => {
       try {
